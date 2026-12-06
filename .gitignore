@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 
 /snapshot-history/
+
+# Never commit a generated personal recovery archive.
+*.tar.gz
+*.tgz
