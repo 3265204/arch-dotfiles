@@ -1,0 +1,14 @@
+# fcitx5 全局配置
+# 切换输入法（中/英）：单按左/右 Shift，Ctrl+Space 作为备选
+[Hotkey/TriggerKeys]
+0=Shift_L
+1=Shift_R
+2=Control+space
+
+[Hotkey]
+# 修饰键单独按下时，松开在多少毫秒内才算数（默认 250，太短容易“按了没反应”）
+ModifierOnlyKeyTimeout=500
+
+[Behavior]
+# 登录后默认直接是中文（拼音）
+ActiveByDefault=True

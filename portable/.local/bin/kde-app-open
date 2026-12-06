@@ -1,0 +1,184 @@
+#!/usr/bin/python3
+"""Restore a running QQ or LocalSend window from KDE’s panel."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+import dbus
+
+QQ_BINARY = "/opt/QQ/qq"
+APPIMAGE = str(Path.home() / "AppImages/localsend.appimage")
+PROCESS_NAMES = {"qq": "qq", "localsend": "localsend_app"}
+START_COMMANDS = {
+    "qq": ["/usr/bin/linuxqq"],
+    "localsend": ["/usr/bin/env", "DESKTOPINTEGRATION=1", APPIMAGE],
+}
+KWIN_SERVICE = "org.kde.KWin"
+KWIN_SCRIPTING = "org.kde.kwin.Scripting"
+
+
+def qq_executable(pid):
+    try:
+        target = os.readlink(f"/proc/{pid}/exe")
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        return False
+    return target.removesuffix(" (deleted)") == QQ_BINARY
+
+
+def running_pids(app):
+    result = subprocess.run(
+        ["pgrep", "-u", str(os.getuid()), "-x", PROCESS_NAMES[app]],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode not in (0, 1):
+        result.check_returncode()
+    pids = [int(pid) for pid in result.stdout.split()]
+    return [pid for pid in pids if qq_executable(pid)] if app == "qq" else pids
+
+
+def tray_item_for_pids(bus, pids):
+    watcher = "org.kde.StatusNotifierWatcher"
+    try:
+        items = bus.call_blocking(
+            watcher, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties",
+            "Get", "ss", (watcher, "RegisteredStatusNotifierItems"), timeout=2,
+        )
+    except dbus.DBusException as error:
+        print(f"Tray lookup: {error}", file=sys.stderr)
+        return None
+
+    for item in items:
+        service, _, path = item.partition("/")
+        try:
+            pid = bus.call_blocking(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s",
+                (service,), timeout=2,
+            )
+        except dbus.DBusException:
+            continue
+        if pid in pids:
+            return [service, "/" + path if path else "/StatusNotifierItem"]
+    return None
+
+
+def open_localsend_tray(bus, tray_item):
+    service, path = tray_item
+    menu_interface = "com.canonical.dbusmenu"
+    try:
+        menu = bus.call_blocking(
+            service, path, "org.freedesktop.DBus.Properties", "Get", "ss",
+            ("org.kde.StatusNotifierItem", "Menu"), timeout=2,
+        )
+        _, (_, _, children) = bus.call_blocking(
+            service, menu, menu_interface, "GetLayout", "iias",
+            (0, 1, ["label", "enabled", "visible"]), timeout=2,
+        )
+        # Ayatana exposes LocalSend's Open action as a menu item.
+        for item_id, properties, _ in children:
+            label = properties.get("label", "").replace("_", "").strip().casefold()
+            if label not in {"打开", "開啟", "打開", "open"}:
+                continue
+            if not properties.get("enabled", True) or not properties.get("visible", True):
+                continue
+            bus.call_blocking(
+                service, menu, menu_interface, "Event", "isvu",
+                (item_id, "clicked", dbus.Int32(0), 0), timeout=2,
+            )
+            return True
+    except dbus.DBusException as error:
+        print(f"LocalSend tray: {error}", file=sys.stderr)
+    return False
+
+
+def run_kwin_script(bus, runtime, source):
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=runtime, prefix="app-restore-", suffix=".js", encoding="utf-8",
+    ) as script:
+        script.write(source)
+        script.flush()
+        script_id = bus.call_blocking(
+            KWIN_SERVICE, "/Scripting", KWIN_SCRIPTING, "loadScript", "s",
+            (script.name,), timeout=2,
+        )
+        if script_id < 0:
+            raise RuntimeError("KWin could not load the window script")
+        try:
+            bus.call_blocking(
+                KWIN_SERVICE, f"/Scripting/Script{script_id}", "org.kde.kwin.Script",
+                "run", "", (), timeout=2,
+            )
+        finally:
+            bus.call_blocking(
+                KWIN_SERVICE, "/Scripting", KWIN_SCRIPTING, "unloadScript", "s",
+                (script.name,), timeout=2,
+            )
+
+
+def restore_app(app, pids, runtime):
+    bus = dbus.SessionBus()
+    tray_item = tray_item_for_pids(bus, pids)
+    if app == "localsend" and tray_item and open_localsend_tray(bus, tray_item):
+        return
+
+    tray = tray_item if app == "qq" else None
+    caption = "QQ" if app == "qq" else "LocalSend"
+    source = f"""
+const pids = {json.dumps(pids)};
+const tray = {json.dumps(tray)};
+const windows = Array.from(workspace.stackingOrder).reverse();
+const appWindows = windows.filter(window =>
+    pids.includes(window.pid) && window.normalWindow &&
+    !window.deleted && !window.skipTaskbar);
+const window = appWindows.find(candidate => candidate.caption === {json.dumps(caption)}) || appWindows[0];
+
+if (window) {{
+    window.minimized = false;
+    workspace.activeWindow = window;
+}} else if (tray) {{
+    callDBus(tray[0], tray[1], "org.kde.StatusNotifierItem", "Activate", 0, 0);
+}}
+"""
+    run_kwin_script(bus, runtime, source)
+
+
+def start_app(app, arguments):
+    child = subprocess.Popen([*START_COMMANDS[app], *arguments])
+    # Serialize launches until the app process appears or the launcher exits.
+    deadline = time.monotonic() + 5
+    while child.poll() is None and not running_pids(app):
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+
+
+def main(arguments):
+    app, *app_arguments = arguments
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    with (runtime / f"{app}-open.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        pids = running_pids(app)
+        if pids:
+            if app != "localsend" or "--hidden" not in app_arguments:
+                restore_app(app, pids, runtime)
+        else:
+            start_app(app, app_arguments)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] not in START_COMMANDS:
+        sys.exit("Usage: kde-app-open {qq|localsend} [app arguments]")
+    try:
+        main(sys.argv[1:])
+    except (dbus.DBusException, OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(f"{sys.argv[1]} launcher: {error}", file=sys.stderr)
+        sys.exit(1)

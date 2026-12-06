@@ -1,0 +1,6 @@
+# Portable shell preferences. Source this snippet from your existing ~/.bashrc.
+[[ $- != *i* ]] && return
+alias ls='ls --color=auto'
+alias grep='grep --color=auto'
+PS1='[\u@\h \W]\$ '
+export PATH="$HOME/.local/bin:$HOME/bin:$PATH"

@@ -1,0 +1,14 @@
+binder_linux-dkms
+feishu-bin
+flclash-bin
+google-chrome
+lib32-nvidia-580xx-utils
+linux-trackpad-driver-bin
+linuxqq
+nvidia-580xx-dkms
+nvidia-580xx-utils
+open-orpheus-bin
+wallpaper-engine-kde-plugin
+wps-office-cn
+wps-office-mui-zh-cn
+yay

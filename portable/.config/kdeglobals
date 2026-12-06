@@ -1,0 +1,19 @@
+[General]
+BrowserApplication=google-chrome.desktop
+ColorScheme=BreezeDark
+
+[Icons]
+Theme=breeze-dark
+
+[KDE]
+AnimationDurationFactor=0.5
+ShowDeleteCommand=false
+contrast=3
+frameContrast=0.25
+
+[KShortcutsDialog Settings]
+Dialog Size=600,480
+
+[PreviewSettings]
+EnableRemoteFolderThumbnail=false
+MaximumRemoteSize=0

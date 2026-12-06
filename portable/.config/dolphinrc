@@ -1,0 +1,6 @@
+[General]
+Version=202
+ViewPropsTimestamp=2026,11,15,19,43,5.428
+
+[PreviewSettings]
+Plugins=appimagethumbnail,audiothumbnail,comicbookthumbnail,cursorthumbnail,directorythumbnail,djvuthumbnail,ebookthumbnail,exrthumbnail,imagethumbnail,jpegthumbnail,kraorathumbnail,opendocumentthumbnail,svgthumbnail,windowsexethumbnail,windowsimagethumbnail,fontthumbnail,glycin-heif,glycin-image-rs,glycin-jxl,glycin-svg

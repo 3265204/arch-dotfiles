@@ -1,0 +1,8 @@
+# Local original snapshots may contain identity, paths, wallpaper content,
+# machine-specific settings and compiled third-party/custom plugins.
+/home/
+/snapshot-packages/
+__pycache__/
+*.pyc
+
+/snapshot-history/
