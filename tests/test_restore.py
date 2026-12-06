@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import personal
 import restore
+import bootstrap
+import first_login
 
 
 class RecoveryTests(unittest.TestCase):
@@ -69,6 +71,41 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(personal.selected_playlist(home), "two")
             (home / personal.SYNC_CONFIG).write_text('{"playlist_id":"one"}')
             self.assertEqual(personal.selected_playlist(home), "one")
+
+
+    def test_first_login_is_scheduled_idempotently(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            home = Path(directory)
+            source = home / "wallpaper"
+            bootstrap.schedule_first_login(home, source, apply=False)
+            self.assertEqual(list(home.iterdir()), [])
+            bootstrap.schedule_first_login(home, source, apply=True)
+            bootstrap.schedule_first_login(home, source, apply=True)
+            unit = home / ".config/systemd/user/arch-dotfiles-first-login.service"
+            link = unit.parent / "graphical-session.target.wants" / unit.name
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(link.resolve(), unit)
+            config = json.loads((home / ".config/arch-dotfiles/first-login.json").read_text())
+            self.assertEqual(config["wallpaper_source"], str(source))
+
+    def test_first_login_waits_then_activates_once(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            config = Path(directory) / "first-login.json"
+            config.write_text(json.dumps({"wallpaper_source": str(Path(directory) / "wallpaper")}))
+            from subprocess import CompletedProcess
+            results = [CompletedProcess([], 1, stdout="waiting"), CompletedProcess([], 0, stdout="ready"),
+                       CompletedProcess([], 0), CompletedProcess([], 0)]
+            with patch.object(first_login, "CONFIG", config), patch.object(first_login.subprocess, "run", side_effect=results) as run, patch.object(first_login.time, "sleep"):
+                self.assertTrue(first_login.activate())
+            self.assertIn("--enable", run.call_args_list[2].args[0])
+            self.assertEqual(run.call_args_list[3].args[0], ["systemctl", "--user", "disable", first_login.UNIT])
+
+    def test_input_method_abi_and_fallback(self):
+        old = {"architecture":"x86_64","packages":{"fcitx5":"5.1","qt6-base":"6.12","plasma-workspace":"6.8"}}
+        new = {"architecture":"x86_64","packages":{"fcitx5":"5.2","qt6-base":"6.12","plasma-workspace":"6.8"}}
+        self.assertTrue(personal.versions_match(old, new, ("plasma-workspace","qt6-base")))
+        self.assertFalse(personal.versions_match(old, new, ("fcitx5","qt6-base")))
+        self.assertEqual(personal.fallback_input_method("Name=wetype-im\nDefaultIM=wetype-im\n"), "Name=pinyin\nDefaultIM=pinyin\n")
 
 
 if __name__ == "__main__":

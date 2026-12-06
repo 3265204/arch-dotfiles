@@ -1,0 +1,7 @@
+feishu-bin
+flclash-bin
+google-chrome
+linuxqq
+open-orpheus-bin
+wps-office-cn
+wps-office-mui-zh-cn

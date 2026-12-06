@@ -65,6 +65,10 @@ def sanitize_config(text, name, ignored_groups):
                 line = "Theme=breeze-dark"
             elif name == "kwinrc" and group == "org.kde.kdecoration2" and key in {"library", "theme"}:
                 continue
+            elif name == "fcitx5/profile" and line in {"Name=wetype-im", "DefaultIM=wetype-im"}:
+                line = key + "=pinyin"
+            elif name == "fcitx5/conf/classicui.conf" and key in {"Theme", "DarkTheme"}:
+                line = key + "=" + ("default-dark" if key == "DarkTheme" else "default")
         out.append(line)
     return "\n".join(out).strip() + "\n"
 

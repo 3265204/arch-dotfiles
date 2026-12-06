@@ -16,6 +16,22 @@ import tempfile
 
 # Explicit allowlist. Authentication stores, entire home directories, browser
 # data, application caches and downloaded Steam Workshop content are excluded.
+WETYPE_RUNTIME_PATHS = (
+    ".local/lib/wetype-ime", ".local/lib/fcitx5/libfcitx5-wetype.so",
+    ".local/bin/wetype-ime-engine", ".local/bin/wetype-demo",
+    ".local/share/wetype-ime/tools", ".local/share/fcitx5/addon/wetype.conf",
+    ".local/share/fcitx5/inputmethod/wetype-im.conf",
+    ".local/share/applications/wetype-ime.desktop",
+    ".config/systemd/user/wetype-sync.service", ".config/systemd/user/wetype-sync.timer",
+    ".config/systemd/user/wetype-clipboard.service",
+)
+WETYPE_DATA_PATHS = (
+    ".local/share/fcitx5/themes/vtype-rounded-dark",
+    ".local/share/fcitx5/themes/vtype-rounded-light",
+    ".local/share/wetype-ime/dict/userdict",
+    ".local/share/wetype-ime/dict/user_dict",
+    ".local/share/wetype-ime/common-phrases.bin",
+)
 PERSONAL_PATHS = (
     ".config/kdeglobals", ".config/kwinrc", ".config/kwinrulesrc",
     ".config/kglobalshortcutsrc", ".config/plasmarc", ".config/plasmashellrc",
@@ -39,6 +55,7 @@ PERSONAL_PATHS = (
     ".local/share/aurorae/themes/WhiteSur-Monet-Dynamic",
     ".local/share/plasma/plasmoids/local.desktop.calendaragenda",
     "Pictures/壁纸",
+    *WETYPE_RUNTIME_PATHS, *WETYPE_DATA_PATHS,
 )
 CALENDAR = ".local/share/plasma/plasmoids/local.desktop.calendaragenda"
 LAYOUT = ".config/plasma-org.kde.plasma.desktop-appletsrc"
@@ -47,7 +64,7 @@ SYNC_CONFIG = ".config/kde-wallpaper/workshop-sync.json"
 
 def environment():
     versions = {}
-    for pkg in ("plasma-workspace", "qt6-base"):
+    for pkg in ("plasma-workspace", "qt6-base", "fcitx5"):
         result = subprocess.run(["pacman", "-Q", pkg], capture_output=True, text=True)
         versions[pkg] = result.stdout.split(maxsplit=1)[1].strip() if result.returncode == 0 else None
     return {"architecture": platform.machine(), "packages": versions}
@@ -176,8 +193,20 @@ def replace_calendar(text):
     return "".join(out)
 
 
-def prepare_config(staged, relative, old_home, home, compatible):
-    if not relative.startswith(".config/"):
+def versions_match(old, new, packages):
+    if not isinstance(old, dict) or old.get("architecture") != new.get("architecture"):
+        return False
+    previous = old.get("packages", {})
+    current = new.get("packages", {})
+    return all(current.get(name) and current.get(name) == previous.get(name) for name in packages)
+
+
+def fallback_input_method(text):
+    return re.sub(r"(?m)^(Name|DefaultIM)=wetype-im$", r"\1=pinyin", text)
+
+
+def prepare_config(staged, relative, old_home, home, compatible, wetype_compatible):
+    if not (relative.startswith(".config/") or relative == ".local/share/applications/wetype-ime.desktop"):
         return
     candidates = [staged] if staged.is_file() else list(staged.rglob("*"))
     for path in candidates:
@@ -190,6 +219,8 @@ def prepare_config(staged, relative, old_home, home, compatible):
         updated = text.replace(old_home, str(home)) if old_home and old_home != str(home) else text
         if relative == LAYOUT and not compatible:
             updated = replace_calendar(updated)
+        if relative == ".config/fcitx5/profile" and not wetype_compatible:
+            updated = fallback_input_method(updated)
         if updated != text:
             path.write_text(updated, encoding="utf-8")
 
@@ -202,11 +233,13 @@ def restore_archive(path, home, apply=False):
         manifest = read_manifest(archive)
         previous_environment = manifest.get("environment")
         current_environment = environment()
-        compatible = (
-            previous_environment == current_environment
-            and all(current_environment["packages"].values())
-        )
+        compatible = versions_match(previous_environment, current_environment, ("plasma-workspace", "qt6-base"))
         paths = manifest["paths"]
+        runtime_present = all(p in paths for p in (".local/lib/fcitx5/libfcitx5-wetype.so", ".local/lib/wetype-ime", ".local/bin/wetype-ime-engine"))
+        wetype_compatible = runtime_present and versions_match(previous_environment, current_environment, ("fcitx5", "qt6-base"))
+        if any(p in paths for p in WETYPE_RUNTIME_PATHS) and not wetype_compatible:
+            print("Fcitx5/Qt 版本或架构变化，保留个人词库与主题，暂用系统拼音，需重新安装 VType。")
+            paths = [p for p in paths if p not in WETYPE_RUNTIME_PATHS]
         if not compatible and CALENDAR in paths:
             print("Plasma/Qt 版本或架构不同，日历二进制将跳过，面板使用内置时钟替代。")
             paths = [p for p in paths if p != CALENDAR]
@@ -239,7 +272,7 @@ def restore_archive(path, home, apply=False):
                         shutil.copytree(source, staged, symlinks=True)
                     else:
                         shutil.copy2(source, staged)
-                    prepare_config(staged, relative, manifest.get("source_home"), home, compatible)
+                    prepare_config(staged, relative, manifest.get("source_home"), home, compatible, wetype_compatible)
                     if exists:
                         backup_path.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(target, backup_path)
